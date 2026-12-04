@@ -70,6 +70,26 @@ public class SDKConfig {
         return new SDKConfig(resolved);
     }
 
+    /**
+     * Return a copy of this configuration for the resolved auth mode.
+     *
+     * <p>In {@code sso} mode the API host comes from the {@code pty auth login} credentials unless
+     * one is configured; {@code SSOAuthProvider} has already checked that the two agree.
+     *
+     * @param authMode       resolved auth mode
+     * @param ssoProtectHost API host from the credentials file ({@code sso} mode), or {@code null}
+     * @return a new SDKConfig instance
+     */
+    public SDKConfig withAuthMode(String authMode, String ssoProtectHost) {
+        Map<String, String> copy = new HashMap<>(config);
+        copy.put("auth_mode", authMode);
+        String host = copy.get("protect_host");
+        if ("sso".equals(authMode) && (host == null || host.isEmpty()) && ssoProtectHost != null) {
+            copy.put("protect_host", ssoProtectHost);
+        }
+        return new SDKConfig(copy);
+    }
+
     public String get(String key) {
         return config.get(key);
     }
@@ -91,7 +111,8 @@ public class SDKConfig {
 
     /**
      * Get the base URL for API requests.
-     * Uses PTY_CP_HOST if set, otherwise falls back to legacy DEV_EDITION_HOST.
+     * Uses PTY_CP_HOST if set (in {@code sso} mode, the host from the credentials file; see
+     * {@link #withAuthMode}), otherwise falls back to legacy DEV_EDITION_HOST.
      */
     public String getBaseUrl(String operationType) {
         String host = config.get("protect_host");
@@ -111,16 +132,21 @@ public class SDKConfig {
     }
 
     /**
-     * Check if running in Developer Edition mode (DEV_EDITION_* vars present).
+     * Check if running in Developer Edition mode: the auth mode is {@code cognito} or {@code sso}.
+     * Without an auth mode, falls back to DEV_EDITION_* vars being present.
      */
     public boolean isDeveloperEdition() {
+        String authMode = config.get("auth_mode");
+        if (authMode != null && !authMode.isEmpty()) {
+            return "cognito".equals(authMode) || "sso".equals(authMode);
+        }
         return System.getenv("DEV_EDITION_EMAIL") != null
             || System.getenv("DEV_EDITION_API_KEY") != null;
     }
 
     private static String resolve(String envVar, String fileKey,
                                   Map<String, String> fileConfig, String defaultValue) {
-        String envVal = System.getenv(envVar);
+        String envVal = Env.get(envVar);
         if (envVal != null && !envVal.isEmpty()) return envVal;
         String fileVal = fileConfig.get(fileKey);
         if (fileVal != null && !fileVal.isEmpty()) return fileVal;
@@ -128,7 +154,7 @@ public class SDKConfig {
     }
 
     private static Map<String, String> loadConfigFile() {
-        String configPath = System.getenv("PTY_CONFIG_FILE");
+        String configPath = Env.get("PTY_CONFIG_FILE");
         if (configPath == null || configPath.isEmpty()) {
             configPath = System.getProperty("user.home") + "/.protegrity/config.yaml";
         }
